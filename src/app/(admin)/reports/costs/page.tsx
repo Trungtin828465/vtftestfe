@@ -1,0 +1,444 @@
+"use client";
+
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
+import PaginationControls from "@/components/common/PaginationControls";
+import { formatDueDate } from "@/components/payment/PaymentRequestParts";
+import { useAuth } from "@/context/AuthContext";
+import { useLanguage } from "@/context/LanguageContext";
+import { useSystemNotification } from "@/context/SystemNotificationContext";
+import { recordActivity, startActivityTimer } from "@/services/activityLogApi";
+import { exportCostOverviewExcel } from "@/services/costStatisticsExcel";
+import { getCostOverview, type CostOverview } from "@/services/paymentCostApi";
+import {
+  COST_KINDS, currentMonth, daysBetween, groupByRequest, isMonth, shiftMonth, sumMoney, summarizeCosts, summarizeDeposits, todayVn,
+  withoutDeposits,
+  type CostKind, type CostState, type Money, type MonthlyCost, type RequestTotals,
+} from "@/utils/costStatistics";
+import { formatMoney } from "@/utils/paymentRequest";
+import { paginateItems } from "@/utils/pagination";
+
+// Báo cáo chi phí (quyền costReports: mặc định không role nào có, admin cấp riêng cho từng tài khoản), 3 mục:
+// 1. Đề nghị thanh toán của kỳ — danh sách chọn bên trái, chi tiết khoản phí bên phải;
+// 2. Nợ phải thu: phí cược cont đã chi − phí sửa cont = nợ phải thu hãng tàu (tính đến hôm nay, hệ thống không quản lý thu
+//    tiền);
+// 3. Cơ cấu chi phí theo khoản mục.
+// Tiền cược container là khoản tạm ứng: không tính vào số liệu nào ngoài mục 2. Số liệu theo nguyên tệ (VND, USD riêng).
+// Một lần gọi BE (/payment-costs/overview); tổng hợp, lọc, xuất Excel làm ở trình duyệt.
+
+const DEFAULT_PAGE_SIZE = 10;
+const PREVIEW = 10;
+const CARD = "rounded-2xl border border-gray-200 bg-white shadow-theme-xs dark:border-gray-800 dark:bg-white/[0.03]";
+const CONTROL = "h-10 w-full min-w-0 rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-800 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-gray-900 dark:text-white";
+// Ô lọc trong các mục (tìm kiếm, trạng thái): gọn hơn ô chọn kỳ ở đầu trang.
+const FILTER = "h-9 w-full min-w-0 rounded-lg border border-gray-200 bg-white px-2.5 text-xs text-gray-800 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-gray-900 dark:text-white";
+const BUTTON = "h-10 shrink-0 rounded-lg border border-gray-200 px-3 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-800";
+const LINK_BUTTON = "text-sm font-medium text-brand-600 hover:underline dark:text-brand-400";
+const REQUEST_FILTERS: Array<"" | CostState> = ["", "pending", "approved", "paid", "completed", "rejected", "draft", "cancelled"];
+
+/** Màu nhãn trạng thái đề nghị. */
+const STATE_BADGE: Record<CostState, string> = {
+  none: "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300",
+  draft: "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300",
+  pending: "bg-warning-50 text-warning-700 dark:bg-warning-500/15 dark:text-warning-300",
+  rejected: "bg-error-50 text-error-700 dark:bg-error-500/15 dark:text-error-300",
+  approved: "bg-blue-light-50 text-blue-light-700 dark:bg-blue-light-500/15 dark:text-blue-light-300",
+  paid: "bg-success-50 text-success-700 dark:bg-success-500/15 dark:text-success-300",
+  completed: "bg-success-100 text-success-800 dark:bg-success-500/25 dark:text-success-200",
+  cancelled: "bg-gray-100 text-gray-500 line-through dark:bg-gray-800 dark:text-gray-400",
+};
+/** Màu thanh tỷ trọng theo nhóm chi phí. */
+const KIND_BAR: Record<CostKind, string> = {
+  operating: "bg-orange-500",
+  goods: "bg-brand-500",
+  deposit: "bg-gray-400",
+};
+
+/** Khối mục báo cáo: số thứ tự trong vòng tròn màu, tiêu đề, mô tả, nút thao tác. */
+function Section({ index, title, hint, actions, children }: { index: number; title: string; hint?: string; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={`${CARD} min-w-0 overflow-hidden`}>
+      <div className="flex flex-col gap-3 border-b border-gray-100 px-4 py-4 dark:border-gray-800 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-bold text-brand-600 dark:bg-brand-500/15 dark:text-brand-300">{index}</span>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-gray-900 dark:text-white">{title}</h2>
+            {hint && <p className="mt-0.5 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{hint}</p>}
+          </div>
+        </div>
+        {actions}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** Ô số nhỏ (nhãn trên, giá trị dưới) trong mục nợ phải thu. */
+function Stat({ label, value, strong = false, tone = "" }: { label: string; value: string; strong?: boolean; tone?: string }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-xs text-gray-500 dark:text-gray-400">{label}</p>
+      <p className={`mt-0.5 break-words tabular-nums ${strong ? "text-base font-bold" : "text-sm font-semibold"} ${tone || "text-gray-900 dark:text-white"}`}>{value}</p>
+    </div>
+  );
+}
+
+export default function CostReportPage() {
+  const { t, language } = useLanguage();
+  const { user } = useAuth();
+  const { notify } = useSystemNotification();
+  const canView = Number(user?.id) === 1;
+
+  const [month, setMonth] = useState(() => currentMonth());
+  const [data, setData] = useState<CostOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [requestFilter, setRequestFilter] = useState<"" | CostState>("");
+  const [requestQuery, setRequestQuery] = useState("");
+  const [requestPage, setRequestPage] = useState(1);
+  const [requestPageSize, setRequestPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [selectedRequest, setSelectedRequest] = useState<RequestTotals | null>(null);
+  const [showAllDeposits, setShowAllDeposits] = useState(false);
+
+  useEffect(() => {
+    if (!canView || !isMonth(month)) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError("");
+      getCostOverview(month, controller.signal)
+        .then((result) => {
+          setData(result);
+          setRequestPage(1);
+          setSelectedRequest(null);
+          setShowAllDeposits(false);
+        })
+        .catch((loadError: unknown) => {
+          if (!controller.signal.aborted) setError(loadError instanceof Error ? loadError.message : t("rpLoadError"));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [canView, month, reloadKey, t]);
+
+  // Tiền cược container không tính vào số liệu của kỳ (chỉ ở mục nợ phải thu).
+  const costs = useMemo(() => withoutDeposits(data?.costs ?? []), [data]);
+  const summary = useMemo(() => summarizeCosts(costs), [costs]);
+  const byRequest = useMemo(() => groupByRequest(costs), [costs]);
+  const depositLedger = useMemo(() => summarizeDeposits(data?.deposits.rows ?? []), [data]);
+
+  if (!canView) {
+    return <div className={`${CARD} p-8 text-center text-sm text-gray-600 dark:text-gray-300`}>{t("rpAdminOnly")}</div>;
+  }
+
+  const today = todayVn();
+  const monthLabel = (value: string) => `${value.slice(5, 7)}/${value.slice(0, 4)}`;
+  // Số âm (nợ phải thu khi phí sửa cont vượt tiền cược): formatMoney chỉ nhận số không âm, thêm dấu trừ ở đây.
+  const moneyText = (total: string, currency: string) => (total.startsWith("-") ? `−${formatMoney(total.slice(1), currency, language)}` : formatMoney(total, currency, language));
+  const money = (list: Money) => (list.length ? list.map((item) => moneyText(item.total, item.currency)).join(" + ") : "—");
+  // ---- Mục 1: đề nghị thanh toán (+ dòng "chưa lập đề nghị") ----
+  const looseRow: RequestTotals | null = byRequest.unrequested.count
+    ? { requestId: "", content: t("rpUnrequestedRow"), requester: "", dueDate: "", state: "none", count: byRequest.unrequested.count, total: byRequest.unrequested.total, hiddenCount: 0, items: byRequest.unrequested.items }
+    : null;
+  const requestTerm = requestQuery.trim().toLocaleLowerCase("vi");
+  const requestRows = [...byRequest.requests, ...(looseRow ? [looseRow] : [])]
+    .filter((item) => !requestFilter || item.state === requestFilter)
+    .filter((item) => !requestTerm || [item.requestId, item.content, item.requester, ...item.items.map((cost) => `${cost.categoryName} ${cost.container} ${cost.contract} ${cost.note}`)]
+      .join(" ").toLocaleLowerCase("vi").includes(requestTerm));
+  const requestPageData = paginateItems<RequestTotals>(requestRows, requestPage, requestPageSize);
+  const dueInfo = (item: RequestTotals) => {
+    if (!item.dueDate || !["pending", "approved", "draft"].includes(item.state)) return null;
+    const overdue = daysBetween(item.dueDate, today);
+    if (overdue > 0) return <span className="font-semibold text-error-600 dark:text-error-400">{t("rpDaysOverdue", { days: overdue })}</span>;
+    if (overdue === 0) return <span className="font-medium text-warning-600 dark:text-warning-400">{t("rpDueToday")}</span>;
+    return <span className="text-gray-400">{t("rpDaysLeft", { days: -overdue })}</span>;
+  };
+  const feePlace = (cost: MonthlyCost) => (cost.container ? `${t("rpContainer")} ${cost.container}` : cost.contract ? `${t("rpOrderShort")} ${cost.contract}` : t("rpOperatingCost"));
+  const feeAmount = (cost: MonthlyCost) => (cost.amount === null ? t("rpHidden") : moneyText(cost.amount, cost.currency));
+  const stateBadge = (state: CostState) => (
+    <span className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${STATE_BADGE[state]}`}>{t(`rpState_${state}`)}</span>
+  );
+  const depositItems = showAllDeposits ? depositLedger.items : depositLedger.items.slice(0, PREVIEW);
+  const notes = [
+    t("rpBasisNote"),
+    t("rpCurrencyNote"),
+    data?.truncated ? t("rpTruncatedNote") : "",
+    summary.hiddenCount > 0 ? t("rpHiddenNote") : "",
+    summary.cancelledCount > 0 ? t("rpCancelledNote", { count: summary.cancelledCount }) : "",
+    costs.some((cost) => cost.currencyInferred) ? t("rpInferredNote") : "",
+    depositLedger.items.length > 0 || (data?.costs ?? []).some((cost) => cost.kind === "deposit") ? t("rpDepositNote") : "",
+    data?.deposits.truncated ? t("rpDepositTruncatedNote") : "",
+  ].filter(Boolean);
+
+  const changeMonth = (value: string) => {
+    if (!isMonth(value)) return;
+    setMonth(value);
+    setRequestFilter("");
+    setRequestQuery("");
+  };
+
+  const exportExcel = async () => {
+    if (exporting || loading || !data) return;
+    if (costs.length === 0 && depositLedger.items.length === 0) return notify(t("exportExcelEmpty"), "warning");
+    setExporting(true);
+    const startedAt = startActivityTimer();
+    try {
+      const fileName = await exportCostOverviewExcel({ overview: data, t });
+      notify(t("rpExported", { file: fileName }), "success");
+      recordActivity(user, { startedAt, action: "EXPORT_EXCEL", location: "CostReport", detail: `Báo cáo chi phí tháng ${monthLabel(month)}; ${costs.length} khoản` });
+    } catch (exportError) {
+      notify(exportError instanceof Error ? exportError.message : t("exportExcelError"), "error");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const empty = <p className="px-5 py-8 text-center text-sm text-gray-500">{t("rpNone")}</p>;
+  const requestDetail = selectedRequest ? (
+    <div id="selected-request-details" className="scroll-mt-24 overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
+      <div className="border-b border-gray-100 p-4 dark:border-gray-800 sm:p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-sm font-semibold text-brand-600 dark:text-brand-400">{selectedRequest.requestId || t("rpUnrequestedShort")}</span>
+          {stateBadge(selectedRequest.state)}
+        </div>
+        <h3 className="mt-2 break-words text-sm font-semibold leading-5 text-gray-900 dark:text-white">{selectedRequest.content || "—"}</h3>
+        <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{t("rpRequester")}: {selectedRequest.requester || "—"}</p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="rounded-lg bg-gray-50 px-3 py-2 dark:bg-gray-800/70">
+            <p className="text-[11px] text-gray-500">{t("prDueDate")}</p>
+            <p className="mt-0.5 text-sm font-medium text-gray-800 dark:text-gray-200">{selectedRequest.dueDate ? formatDueDate(selectedRequest.dueDate) : "—"}</p>
+          </div>
+          <div className="rounded-lg bg-brand-50 px-3 py-2 dark:bg-brand-500/10">
+            <p className="text-[11px] text-brand-700 dark:text-brand-300">{t("rpAmountInPeriod")}</p>
+            <p className="mt-0.5 break-words text-sm font-bold tabular-nums text-brand-800 dark:text-brand-200">{money(selectedRequest.total)}</p>
+          </div>
+        </div>
+        {dueInfo(selectedRequest) && <p className="mt-2 text-xs">{dueInfo(selectedRequest)}</p>}
+      </div>
+      <div className="px-4 py-3 sm:px-5">
+        <div className="mb-1.5 flex items-center justify-between gap-3">
+          <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-200">{t("rpRequestBreakdown")}</h4>
+          <span className="text-[11px] text-gray-500">{t("rpCountLine", { count: selectedRequest.items.length })}</span>
+        </div>
+        {selectedRequest.items.length ? (
+          <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+            {selectedRequest.items.map((cost) => (
+              <li key={cost.id} className="flex items-start justify-between gap-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <p className="break-words text-[13px] font-medium text-gray-800 dark:text-white/90">{cost.categoryName}</p>
+                    <span className="text-[10px] text-gray-400">{cost.code}{cost.account ? ` · ${t("rpAccountShort")} ${cost.account}` : ""}</span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-gray-500">{feePlace(cost)}{cost.vat ? ` · VAT ${cost.vat}%` : ""}</p>
+                  {cost.note && <p className="mt-0.5 break-words text-xs text-gray-500 dark:text-gray-400">{cost.note}</p>}
+                </div>
+                <p className="shrink-0 pt-0.5 text-right text-[13px] font-semibold tabular-nums text-gray-900 dark:text-white">{feeAmount(cost)}</p>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="py-4 text-center text-sm text-gray-500">{t("rpNone")}</p>}
+      </div>
+      {selectedRequest.requestId && (
+        <div className="border-t border-gray-100 px-4 py-3 dark:border-gray-800 sm:px-5">
+          <Link href={`/payment-requests/${encodeURIComponent(selectedRequest.requestId)}`} className="text-sm font-semibold text-brand-600 hover:underline dark:text-brand-400">{t("rpOpenRequest")} ↗</Link>
+        </div>
+      )}
+    </div>
+  ) : (
+    <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-gray-200 px-6 text-center dark:border-gray-700">
+      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-50 text-xl text-brand-600 dark:bg-brand-500/10 dark:text-brand-300" aria-hidden="true">↙</span>
+      <p className="mt-3 text-sm font-medium text-gray-700 dark:text-gray-200">{t("rpSelectRequest")}</p>
+    </div>
+  );
+
+  return (
+    <div className="space-y-3 md:space-y-5">
+      <header className={`${CARD} flex flex-col gap-3 p-3 sm:gap-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between`}>
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold text-gray-900 dark:text-white sm:text-xl">{t("rpTitle")}</h1>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{t("rpSubtitle", { month: monthLabel(month) })}</p>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => changeMonth(shiftMonth(month, -1))} aria-label={t("rpPrevMonth")} title={t("rpPrevMonth")} className={`${BUTTON} w-10 px-0`}>‹</button>
+            <input type="month" value={month} onChange={(event) => changeMonth(event.target.value)} aria-label={t("rpPeriod")} className={`${CONTROL} sm:w-44`} />
+            <button type="button" onClick={() => changeMonth(shiftMonth(month, 1))} aria-label={t("rpNextMonth")} title={t("rpNextMonth")} className={`${BUTTON} w-10 px-0`}>›</button>
+          </div>
+          <button type="button" onClick={() => void exportExcel()} disabled={exporting || loading || !data}
+            className="h-10 shrink-0 whitespace-nowrap rounded-lg bg-brand-500 px-4 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-50">
+            {exporting ? t("rpExporting") : t("rpExport")}
+          </button>
+        </div>
+      </header>
+
+      {error ? (
+        <div className={`${CARD} p-6 text-center`}>
+          <p className="break-words text-sm text-error-600 dark:text-error-400">{error}</p>
+          <button type="button" onClick={() => setReloadKey((key) => key + 1)} className={`${BUTTON} mt-3`}>{t("prRetry")}</button>
+        </div>
+      ) : !data ? (
+        <div className={`${CARD} flex justify-center py-16`}><div className="h-9 w-9 animate-spin rounded-full border-2 border-brand-500 border-t-transparent" /></div>
+      ) : (
+        <div className={`space-y-5 ${loading ? "opacity-60 transition-opacity" : ""}`} aria-busy={loading}>
+          {/* 1. Đề nghị thanh toán của kỳ, chi tiết khoản phí */}
+          <Section index={1} title={`${t("rpRequests", { month: monthLabel(month) })} (${byRequest.requests.length})`} hint={t("rpRequestsHint")} actions={(
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input type="search" value={requestQuery} onChange={(event) => { setRequestQuery(event.target.value); setRequestPage(1); setSelectedRequest(null); }}
+                placeholder={t("rpRequestSearch")} aria-label={t("rpRequestSearch")} className={`${FILTER} sm:w-48`} />
+              <select value={requestFilter} onChange={(event) => { setRequestFilter(event.target.value as "" | CostState); setRequestPage(1); setSelectedRequest(null); }} aria-label={t("rpStatus")}
+                className={`${FILTER} sm:w-36`}>
+                {REQUEST_FILTERS.map((value) => <option key={value || "all"} value={value}>{value ? t(`rpState_${value}`) : t("rpAllStates")}</option>)}
+              </select>
+            </div>
+          )}>
+            {requestPageData.total === 0 ? empty : (
+              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,0.8fr)]">
+                <div className="min-w-0">
+                <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+                  {requestPageData.items.map((item) => {
+                    const selected = selectedRequest?.requestId === item.requestId;
+                    return (
+                      <li key={item.requestId || "_loose"}>
+                        <button type="button" onClick={() => setSelectedRequest(item)} aria-pressed={selected} className={`group flex w-full items-start gap-3 border-l-2 px-4 py-3 text-left transition-colors sm:px-5 ${selected ? "border-brand-500 bg-brand-50/60 dark:bg-brand-500/[0.06]" : "border-transparent hover:bg-gray-50 dark:hover:bg-white/[0.02]"}`}>
+                          <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${selected ? "bg-brand-100 text-brand-600 dark:bg-brand-500/15 dark:text-brand-300" : "bg-gray-100 text-gray-500 group-hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:group-hover:bg-gray-700"}`} aria-hidden="true">›</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-semibold text-gray-900 dark:text-white">{item.requestId || t("rpUnrequestedShort")}</span>
+                              {stateBadge(item.state)}
+                            </div>
+                            <p className="mt-0.5 truncate text-sm text-gray-700 dark:text-gray-300">{item.content || "—"}</p>
+                            <p className="text-xs text-gray-500">
+                              {[item.requester, item.dueDate ? `${t("prDueDate")}: ${formatDueDate(item.dueDate)}` : "", t("rpCountLine", { count: item.count })].filter(Boolean).join(" · ")} {dueInfo(item)}
+                            </p>
+                          </div>
+                          <p className="shrink-0 text-right text-sm font-bold tabular-nums text-gray-900 dark:text-white">{money(item.total)}</p>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <PaginationControls page={requestPageData.safePage} totalPages={requestPageData.totalPages} pageSize={requestPageSize} totalItems={requestPageData.total} from={requestPageData.from} to={requestPageData.to}
+                  summaryKey="showingRecords" idPrefix="cost-requests" onPageChange={(page) => { setRequestPage(page); setSelectedRequest(null); }} onPageSizeChange={(value) => { setRequestPageSize(value); setRequestPage(1); setSelectedRequest(null); }} />
+                </div>
+                <aside className="min-w-0 border-t border-gray-100 p-3 dark:border-gray-800 sm:p-4 lg:border-l lg:border-t-0">
+                  {requestDetail}
+                </aside>
+              </div>
+            )}
+          </Section>
+
+          {/* 2. Nợ phải thu: phí cược cont − phí sửa cont */}
+          <Section index={2} title={t("rpReceivableTitle", { date: formatDueDate(data.deposits.asOf || today) })} hint={t("rpReceivableSectionHint")}>
+            <div className="p-4 sm:p-5">
+              <div className="grid grid-cols-1 items-stretch gap-2 sm:grid-cols-[1fr_auto_1fr_auto_1fr]">
+                <div className="rounded-xl bg-blue-light-50 p-3 dark:bg-blue-light-500/10">
+                  <Stat label={t("rpDepositPaid")} value={money(depositLedger.totals.paid)} strong tone="text-blue-light-700 dark:text-blue-light-300" />
+                </div>
+                <span className="flex items-center justify-center text-2xl font-bold text-gray-400" aria-hidden="true">−</span>
+                <div className="rounded-xl bg-orange-50 p-3 dark:bg-orange-500/10">
+                  <Stat label={t("rpRepairCost")} value={money(depositLedger.totals.repair)} strong tone="text-orange-700 dark:text-orange-300" />
+                </div>
+                <span className="flex items-center justify-center text-2xl font-bold text-gray-400" aria-hidden="true">=</span>
+                <div className="rounded-xl bg-success-50 p-3 ring-1 ring-success-200 dark:bg-success-500/10 dark:ring-success-500/30">
+                  <Stat label={t("rpReceivable")} value={money(depositLedger.totals.receivable)} strong tone="text-success-700 dark:text-success-300" />
+                </div>
+              </div>
+              {depositLedger.totals.unpaid.length > 0 && <p className="mt-3 text-xs text-warning-700 dark:text-warning-300">{t("rpDepositUnpaidTotal", { amount: money(depositLedger.totals.unpaid) })}</p>}
+            </div>
+            {depositLedger.items.length === 0 ? <p className="border-t border-gray-100 px-5 py-6 text-sm text-gray-500 dark:border-gray-800">{t("rpNoDeposits")}</p> : (
+              <div className="border-t border-gray-100 text-sm dark:border-gray-800">
+                <div className="hidden grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3 bg-gray-50 px-5 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:bg-gray-900 dark:text-gray-400 sm:grid">
+                  <span>{t("rpContainer")}</span><span className="text-right">{t("rpDepositPaid")}</span><span className="text-right">{t("rpRepairCost")}</span><span className="text-right">{t("rpReceivable")}</span>
+                </div>
+                <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+                  {depositItems.map((item) => {
+                    const negative = item.receivable.startsWith("-");
+                    return (
+                      <li key={`${item.contract}|${item.container}|${item.currency}`} className="grid grid-cols-3 gap-x-3 gap-y-1 px-4 py-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] sm:px-5">
+                        <div className="col-span-3 min-w-0 sm:col-span-1">
+                          <p className="truncate font-mono font-semibold text-gray-800 dark:text-white/90">{item.container || t("rpNoContainer")}</p>
+                          <p className="text-xs text-gray-400">
+                            {item.contract ? `${t("rpOrderShort")} ${item.contract} · ` : ""}{t("rpDepositSince", { date: formatDueDate(item.since) })}
+                            {Number(item.unpaid) > 0 && <span className="text-warning-600 dark:text-warning-400"> · {t("rpDepositUnpaidLine", { amount: moneyText(item.unpaid, item.currency) })}</span>}
+                          </p>
+                        </div>
+                        <Stat label={t("rpDepositPaidShort")} value={moneyText(item.paid, item.currency)} tone="text-gray-700 dark:text-gray-300 sm:text-right" />
+                        <Stat label={t("rpRepairShort")} value={moneyText(item.repair, item.currency)} tone="text-gray-700 dark:text-gray-300 sm:text-right" />
+                        <div className="min-w-0 sm:text-right">
+                          <p className="text-xs text-gray-500 sm:hidden">{t("rpReceivable")}</p>
+                          <p className={`break-words font-bold tabular-nums ${negative ? "text-error-600 dark:text-error-400" : "text-success-700 dark:text-success-300"}`}>{moneyText(item.receivable, item.currency)}</p>
+                          {negative && <p className="text-xs text-error-600 dark:text-error-400">{t("rpRepairOverDeposit")}</p>}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {depositLedger.items.length > PREVIEW && (
+                  <div className="border-t border-gray-100 px-4 py-2.5 dark:border-gray-800 sm:px-5">
+                    <button type="button" onClick={() => setShowAllDeposits((value) => !value)} className={LINK_BUTTON}>
+                      {showAllDeposits ? t("rpShowLess") : t("rpShowAll", { count: depositLedger.items.length })}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </Section>
+
+          {/* 3. Cơ cấu chi phí theo khoản mục */}
+          <Section index={3} title={t("rpStructure")} hint={t("rpStructureHint")}>
+            {summary.byFee.length === 0 ? empty : (
+              <div className="grid grid-cols-1 divide-y divide-gray-100 dark:divide-gray-800 xl:grid-cols-2 xl:divide-x xl:divide-y-0">
+                {COST_KINDS.map((kind) => {
+                  const fees = summary.byFee.filter((fee) => fee.kind === kind);
+                  if (fees.length === 0) return null;
+                  const subtotal = sumMoney(fees.map((fee) => ({ currency: fee.currency, total: fee.total })));
+                  return (
+                    <div key={kind} className="px-4 py-4 sm:px-5">
+                      <p className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                        <span className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-white/90"><span className={`h-2.5 w-2.5 rounded-full ${KIND_BAR[kind]}`} aria-hidden="true" />{t(`rpKind_${kind}`)}</span>
+                        <span className="text-sm font-bold tabular-nums text-gray-900 dark:text-white">{money(subtotal)}</span>
+                      </p>
+                      <ul className="space-y-2.5">
+                        {fees.map((fee) => (
+                          <li key={fee.key} className="min-w-0 text-sm">
+                            <div className="flex min-w-0 items-baseline justify-between gap-3">
+                              <span className="min-w-0 truncate text-gray-700 dark:text-gray-300" title={fee.name}>
+                                {fee.name}
+                                <span className="text-xs text-gray-400"> · {fee.code}{fee.account ? ` · ${t("rpAccountShort")} ${fee.account}` : ""} · {t("rpCountLine", { count: fee.count })}</span>
+                              </span>
+                              <span className="shrink-0 font-semibold tabular-nums text-gray-900 dark:text-white">{formatMoney(fee.total, fee.currency, language)}</span>
+                            </div>
+                            <div className="mt-1 flex items-center gap-2">
+                              <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
+                                <div className={`h-full rounded-full ${KIND_BAR[kind]}`} style={{ width: `${Math.min(100, fee.share)}%` }} />
+                              </div>
+                              <span className="w-14 shrink-0 text-right text-xs tabular-nums text-gray-500">{fee.share.toLocaleString(language === "en" ? "en-US" : "vi-VN")}%</span>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Section>
+
+          <div className={`${CARD} p-4 sm:p-5`}>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{t("rpNotes")}</p>
+            <ul className="list-disc space-y-1 pl-5 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+              {notes.map((note) => <li key={note}>{note}</li>)}
+            </ul>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

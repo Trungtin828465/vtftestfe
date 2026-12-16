@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "fe-xnk",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "keep_vars": true,
+  "vars": {
+    "BE_XNK_API_URL": "https://api.vantinfood.vn"
+  },
+  "build": {
+    "command": "npm run build:cloudflare"
+  },
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "previews": {
+    "vars": {
+      "BE_XNK_API_URL": "https://api-xnk-staging.vantinfood.vn"
+    }
+  }
+}

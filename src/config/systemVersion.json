@@ -1,0 +1,23 @@
+[
+  {
+    "version": "1.0.0",
+    "pushedAt": "20/11/2026 11:14",
+    "environment": "Production · Vercel1233333",
+    "commit": "88dcd4d",
+    "note": "test"
+  },
+  {
+    "version": "1.1.0",
+    "pushedAt": "28/11/2026",
+    "environment": "Production · NAS Synology",
+    "commit": "88dcd4d",
+    "note": "app.vantinfood.vn · Cloudflare · Docker"
+  },
+  {
+    "version": "7.4.2",
+    "pushedAt": "02/12/2026",
+    "environment": "Production · NAS Synology",
+    "Module": "Kho",
+    "note": "app.vantinfood.vn · Cloudflare · Docker · Node.js · Next.js · PostgreSQL"
+  }
+]
