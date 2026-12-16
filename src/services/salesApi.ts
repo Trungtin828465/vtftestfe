@@ -23,7 +23,7 @@ export interface SalesStockRow {
   ten_hang: string;
   /** Loại sản phẩm (danh mục name_vn) — tab Hàng trong kho gộp theo cột này; null = chưa có (gộp theo tên / mã). */
   loai_san_pham?: string | null;
-  /** Tên sản phẩm (danh mục name_vn_goc) — hiện ở dòng lô. */
+  /** Tên bán hàng (danh mục name_vn) — hiện ở dòng lô (tên kiểm dịch không dùng ở bán hàng — người dùng chốt 16/12/2026). */
   ten_san_pham?: string | null;
   /** Nhóm sản phẩm (danh mục group_vn, trống thì group_en) — lọc nhóm ở tab Hàng trong kho. */
   nhom_san_pham?: string | null;

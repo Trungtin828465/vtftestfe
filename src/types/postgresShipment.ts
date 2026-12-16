@@ -70,6 +70,8 @@ export interface PurchaseItemCodeRecord extends ProductCodeFields {
   item_code: string;
   /** Nhà máy của dòng (khoá ngoại nha_may); tên / mã / quốc gia lấy từ bảng nhà máy. */
   id_nha_may?: string | null;
+  /** Tên thú y của dòng lúc nhận (khai báo kiểm dịch, tem phụ, nhập kho); trống = theo tên kiểm dịch mặc định của mã. Chỉ đọc qua CRUD. */
+  ten_thu_y?: string | null;
 }
 
 /** Nhà máy (bảng nha_may): mỗi dòng một cơ sở (tên + một mã + quốc gia), quản lý ở màn Nhà cung cấp. */
@@ -95,6 +97,9 @@ export interface XnkRecord {
   etd?: string | null;
   eta?: string | null;
   ata?: string | null;
+  /** Số đơn đăng ký kiểm dịch / số tờ khai hải quan của B/L (nhập tay). */
+  so_don_kiem_dich?: string | null;
+  so_to_khai?: string | null;
 }
 
 export interface ContainerRecord {

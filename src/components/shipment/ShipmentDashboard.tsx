@@ -95,14 +95,14 @@ function matchesStatusFilter(shipment: Shipment, filter: ShipmentFilter): boolea
   return shipment.status === selectedStatus;
 }
 
-// Ô tìm kiếm khớp mã đơn, tên hàng, mã B/L và số container của đơn.
+// Ô tìm kiếm khớp mã đơn, tên hàng, mã B/L, số container, số đơn ĐK kiểm dịch và số tờ khai của đơn.
 function shipmentSearchValues(shipment: Shipment): string[] {
   const bills = shipment.database?.bills || [];
   return [
     shipment.orderCode,
     shipment.shipName,
     shipment.bill,
-    ...bills.map((bill) => bill.ma_bl),
+    ...bills.flatMap((bill) => [bill.ma_bl, bill.so_don_kiem_dich, bill.so_to_khai]),
     ...bills.flatMap((bill) => bill.containers.map((container) => container.ma_container)),
   ].map((value) => String(value || "").trim()).filter(Boolean);
 }

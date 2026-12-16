@@ -19,7 +19,7 @@ export interface ProductRecord {
   group_vn?: string | null;
   name_en: string;
   name_vn: string;
-  /** Tên tiếng Việt gốc: tên rõ ràng cho người mua, dùng khai báo kiểm dịch + in tem phụ + hiện khi chọn mã (người dùng chốt 27/11/2026). Trống → name_vn. */
+  /** Tên kiểm dịch MẶC ĐỊNH của mã: chép vào dòng item code (ten_thu_y) khi chọn mã; đổi ở đây không đổi đơn cũ (người dùng chốt 16/12/2026). */
   name_vn_goc?: string | null;
   cate_id?: string | null;
   unit?: string | null;

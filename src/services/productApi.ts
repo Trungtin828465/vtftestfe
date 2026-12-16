@@ -61,7 +61,8 @@ export function suggestProductCode(input: { name: string; factoryName?: string |
 /** Đơn quốc tế: theo dòng item code, hoặc theo dòng hàng khi dòng hàng chưa có dòng item code (BE tạo dòng trống). */
 export function confirmInternationalProductCode(
   target: { id_item_code?: string; id_chi_tiet?: string },
-  choice: ProductCodeChoice,
+  /** ten_thu_y = tên kiểm dịch của riêng đơn này; lam_ten_mac_dinh = dùng luôn làm tên mặc định của mã cho đơn sau (BE chỉ nhận khi có catalogProducts:edit). */
+  choice: ProductCodeChoice & { ten_thu_y?: string; lam_ten_mac_dinh?: boolean },
 ): Promise<ProductCodeResult & { item: ProductCodeFields & { id_item_code: string } }> {
   return request("POST", "/quoc-te/xac-nhan", { ...target, ...choice });
 }

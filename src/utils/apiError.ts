@@ -212,7 +212,7 @@ function getFriendlyMessage(scope: string, status: number, code: string, backend
     case "PRODUCT_INACTIVE":
       return backendMessage || "Mã sản phẩm đã ngừng dùng, chọn mã khác.";
     case "PRODUCT_NAME_MISSING":
-      return backendMessage || "Mã này chưa có tên sản phẩm (tiếng Việt) — bổ sung ở Danh mục › Sản phẩm rồi chọn lại.";
+      return backendMessage || "Mã này chưa có tên kiểm dịch — nhập tên kiểm dịch (ô chọn mã hoặc Danh mục › Sản phẩm) rồi chọn lại.";
     case "PRODUCT_LINE_REQUIRED":
     case "PRODUCT_LINE_NOT_FOUND":
       return backendMessage || "Không tìm thấy dòng hàng (có thể vừa bị xoá). Vui lòng tải lại trang.";

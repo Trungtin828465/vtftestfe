@@ -44,14 +44,45 @@ export function orderSpecs(available: unknown, selected: unknown): string[] {
   return [...known, ...chosen.filter((value) => !knownKeys.includes(specKey(value)))];
 }
 
-/** Tên tiếng Việt hiển thị của mã: tên gốc (name_vn_goc — khai báo kiểm dịch, tem phụ), trống thì name_vn. */
-export function productNameVn(product: Pick<ProductRecord, "name_vn" | "name_vn_goc"> | null | undefined): string {
-  return clean(product?.name_vn_goc) || clean(product?.name_vn);
+/**
+ * Hai tên tiếng Việt của mã, mỗi tên một việc (người dùng chốt 16/12/2026):
+ * - Tên kiểm dịch (name_vn_goc): tên MẶC ĐỊNH của mã cho khai báo kiểm dịch, tem phụ, ảnh kiểm dịch, nhập kho và phần XNK. Mỗi đơn lưu tên riêng ở dòng
+ *   item code (ten_thu_y — lineVetName).
+ * - Tên bán hàng (name_vn): tên chung, cố định — bán hàng, tồn kho, yêu cầu xuất, kiểm kê, mua trong nước hiển thị và xử lý bằng tên này.
+ */
+export type ProductNameKind = "quarantine" | "sales";
+
+/**
+ * Tên thú y của một dòng item code (người dùng chốt 16/12/2026): tên lưu ở dòng lúc nhận (ten_thu_y), chưa lưu thì tên kiểm dịch mặc định của mã. Cùng một mã,
+ * mỗi đơn có thể khai báo bằng tên khác nhau — phần XNK luôn đọc qua hàm này, không đọc thẳng danh mục. Trống = chưa có tên.
+ */
+export function lineVetName(line: { ten_thu_y?: string | null } | null | undefined, product: Pick<ProductRecord, "name_vn_goc"> | null | undefined): string {
+  return clean(line?.ten_thu_y) || clean(product?.name_vn_goc);
+}
+
+/** Tên dòng dùng ra ngoài hệ thống (thư mục ảnh kiểm dịch, giống tem phụ ở BE): tên thú y của dòng, trống thì tên bán hàng (dữ liệu cũ). */
+export function lineExternalName(line: { ten_thu_y?: string | null } | null | undefined, product: Pick<ProductRecord, "name_vn" | "name_vn_goc"> | null | undefined): string {
+  return lineVetName(line, product) || clean(product?.name_vn);
+}
+
+/** Tên kiểm dịch (name_vn_goc) — không lấy tên bán hàng thay; trống = chưa nhập. */
+export function quarantineName(product: Pick<ProductRecord, "name_vn_goc"> | null | undefined): string {
+  return clean(product?.name_vn_goc);
+}
+
+/** Tên bán hàng (name_vn) — tên chung hiển thị trong hệ thống. */
+export function salesName(product: Pick<ProductRecord, "name_vn"> | null | undefined): string {
+  return clean(product?.name_vn);
+}
+
+/** Tên của mã theo chỗ dùng: XNK = tên kiểm dịch, còn lại = tên bán hàng. */
+export function productNameOf(product: Pick<ProductRecord, "name_vn" | "name_vn_goc"> | null | undefined, kind: ProductNameKind): string {
+  return kind === "quarantine" ? quarantineName(product) : salesName(product);
 }
 
 /**
- * Mã đã có Tên sản phẩm (name_vn_goc — tên in tem phụ). Chưa có thì không chọn / tự điền được cho dòng hàng (người dùng chốt 07/12/2026; BE chặn
- * PRODUCT_NAME_MISSING).
+ * Mã đã có Tên kiểm dịch (name_vn_goc — tên in tem phụ). Chưa có thì không chọn / tự điền được cho dòng hàng (người dùng chốt 07/12/2026; BE chặn
+ * PRODUCT_NAME_MISSING) — ô chọn mã có nút nhập tên kiểm dịch ngay tại chỗ (người dùng chốt 16/12/2026).
  */
 export function hasProductName(product: Pick<ProductRecord, "name_vn_goc"> | null | undefined): boolean {
   return Boolean(clean(product?.name_vn_goc));
@@ -77,9 +108,9 @@ export function englishLabel(product: { state?: string | null; species?: string 
   return [...parts, name].filter(Boolean).join(" · ");
 }
 
-/** "Khoanh giò trước – 1kg+, Nhiều mỡ": tên tiếng Việt (gốc) + các quy cách. */
-export function variantLabel(product: Pick<ProductRecord, "name_vn" | "name_vn_goc"> | null | undefined, specs: unknown): string {
-  const name = productNameVn(product);
+/** "Khoanh giò trước – 1kg+, Nhiều mỡ": tên tiếng Việt (theo chỗ dùng — mặc định tên bán hàng) + các quy cách. */
+export function variantLabel(product: Pick<ProductRecord, "name_vn" | "name_vn_goc"> | null | undefined, specs: unknown, kind: ProductNameKind = "sales"): string {
+  const name = productNameOf(product, kind);
   const values = specValues(specs);
   return values.length ? `${name || "—"} – ${values.join(", ")}` : name;
 }

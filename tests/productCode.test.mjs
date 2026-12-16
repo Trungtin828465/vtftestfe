@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildVtfCode, englishLabel, hasProductName, missingSpec, normalizeItemCodeKey, orderSpecs, searchProducts, slugValue, specList, specValues, variantLabel } from "../src/utils/productCode.ts";
+import { buildVtfCode, englishLabel, hasProductName, missingSpec, normalizeItemCodeKey, lineExternalName, lineVetName, orderSpecs, productNameOf, searchProducts, slugValue, specList, specValues, variantLabel } from "../src/utils/productCode.ts";
 
 const leg = { vtf_itemcode: "PK-1106-F", name_vn: "Nạc đùi", name_en: "Leg boneless", group_vn: "Đùi", status: "Active", thuoc_tinh_kha_dung: ["90vl / 4D", "95vl / 5D"] };
 const belly = { vtf_itemcode: "PK-1604-F", name_vn: "Ba chỉ lóc sườn có da", name_en: "Belly sheet ribbed, rind on", group_vn: "Ba chỉ / Ba rọi", status: "Active" };
@@ -55,6 +55,23 @@ test("hasProductName: chỉ tính Tên sản phẩm (name_vn_goc), không lấy 
   assert.equal(hasProductName({ name_vn_goc: "   ", name_vn: "Sườn" }), false);
   assert.equal(hasProductName({ name_vn_goc: null }), false);
   assert.equal(hasProductName(undefined), false);
+});
+
+test("hai tên tiếng Việt: XNK = tên kiểm dịch (không lấy tên bán hàng thay), còn lại = tên bán hàng; tem / ảnh kiểm dịch dự phòng tên bán hàng", () => {
+  const ham = { name_vn: "Đùi nguyên cái có xương", name_vn_goc: "Đùi sau có xương, còn chân" };
+  assert.equal(productNameOf(ham, "quarantine"), "Đùi sau có xương, còn chân");
+  assert.equal(productNameOf(ham, "sales"), "Đùi nguyên cái có xương");
+  assert.equal(productNameOf({ name_vn: "Da mông", name_vn_goc: null }, "quarantine"), "", "chưa có tên kiểm dịch → trống");
+  assert.equal(variantLabel(ham, ["1kg+"], "quarantine"), "Đùi sau có xương, còn chân – 1kg+");
+  assert.equal(variantLabel(ham, ["1kg+"]), "Đùi nguyên cái có xương – 1kg+", "mặc định tên bán hàng");
+});
+
+test("tên thú y theo từng đơn: cùng mã, đơn cũ giữ tên đã lưu khi tên mặc định của mã đổi", () => {
+  const renamed = { name_vn: "Ba chỉ", name_vn_goc: "Ba chỉ heo không da" };
+  assert.equal(lineVetName({ ten_thu_y: "Ba chỉ lóc da" }, renamed), "Ba chỉ lóc da", "26009 giữ tên cũ");
+  assert.equal(lineVetName({ ten_thu_y: " " }, renamed), "Ba chỉ heo không da", "chưa lưu riêng → tên mặc định");
+  assert.equal(lineVetName(null, { name_vn_goc: null }), "");
+  assert.equal(lineExternalName({ ten_thu_y: null }, { name_vn: "Da mông", name_vn_goc: " " }), "Da mông", "thư mục ảnh: dự phòng tên bán hàng");
 });
 
 test("englishLabel: ghép trạng thái · loài · nhóm · tên tiếng Anh (không quy cách), bỏ phần đã có trong tên, thiếu thì bỏ", () => {

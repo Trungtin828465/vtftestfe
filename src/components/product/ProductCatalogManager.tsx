@@ -29,9 +29,11 @@ const TEXT_FIELDS = ["name_vn_goc", "name_vn", "name_en", "group_vn", "group_en"
 type TextField = (typeof TEXT_FIELDS)[number];
 type Draft = Record<TextField, string>;
 /**
- * Trường sửa được sau khi tạo: Tên sản phẩm (name_vn_goc), trạng thái. Loại sản phẩm (name_vn) ẩn khỏi màn (người dùng chốt 08/12/2026) — cột DB bắt
- * buộc nên khi tạo BE nhận name_vn = Tên sản phẩm; sửa sau không đụng. Tên tiếng Anh danh mục không quản lý — chỉ nhập khi tạo, sau đó chỉ xem
- * (thuật toán so tên hàng NCC dùng nó để nhận ra mã). Loài / số cắt / F-C tạo nên mã, chỉ nhập khi tạo.
+ * Hai tên tiếng Việt, mỗi tên một việc (người dùng chốt 16/12/2026 — thay cách 08/12/2026 ẩn name_vn):
+ * - Tên bán hàng (name_vn): tên chung cố định cho mọi phần của hệ thống — bắt buộc khi tạo, sau đó chỉ xem.
+ * - Tên kiểm dịch (name_vn_goc): khai báo kiểm dịch, tem phụ, phần XNK — sửa linh hoạt trên bảng (NameCell) hoặc ngay ở ô chọn mã.
+ * Tên tiếng Anh danh mục không quản lý — chỉ nhập khi tạo, sau đó chỉ xem (thuật toán so tên hàng NCC dùng nó để nhận ra mã). Loài / số cắt / F-C
+ * tạo nên mã, chỉ nhập khi tạo.
  */
 const EDITABLE: TextField[] = ["name_vn_goc", "status"];
 const LABEL: Record<TextField, string> = {
@@ -46,11 +48,11 @@ const draftOf = (product: ProductRecord): Draft =>
 
 /**
  * Danh mục › Sản phẩm (bảng danh_muc_san_pham — dữ liệu chuẩn): màn riêng thay khung chung của master-data cho gọn (người dùng chốt 17/11/2026,
- * bỏ trang Quy cách sản phẩm). Trên: tìm + lọc loài / trạng thái / có quy cách; bảng (từ md) hoặc thẻ (điện thoại): mã, Tên sản phẩm
- * (chỉ name_vn_goc — trống thì báo chưa nhập, không lấy Loại thay; người dùng chốt 07/12/2026), Nhóm (group_vn, trống thì group_en — cột + bộ lọc, người dùng
- * chốt 08/12/2026), Tiếng Anh (ghép từ danh mục — englishLabel), quy cách, trạng thái. Không hiện Loại sản phẩm (name_vn — người dùng chốt 08/12/2026).
- * Bảng (từ md): sửa Tên sản phẩm ngay trên dòng (NameCell — Enter / rời ô là lưu, Esc bỏ). Bấm một dòng mở bảng bên phải:
- * Mã (chỉ khi tạo: loài, F/C, số cắt) · Tên (sửa Tên; tên tiếng Anh chỉ xem, nhập khi tạo) · Nhóm (chỉ khi tạo) · Quy cách · Trạng thái.
+ * bỏ trang Quy cách sản phẩm). Trên: tìm + lọc loài / trạng thái / có quy cách; bảng (từ md) hoặc thẻ (điện thoại): mã, Tên bán hàng (name_vn, chỉ xem),
+ * Tên kiểm dịch (name_vn_goc — trống thì báo chưa nhập, không lấy tên bán hàng thay), Nhóm (group_vn, trống thì group_en — cột + bộ lọc, người dùng
+ * chốt 08/12/2026), Tiếng Anh (ghép từ danh mục — englishLabel), quy cách, trạng thái.
+ * Sửa thẳng trên bảng: Tên kiểm dịch (NameCell — Enter / rời ô là lưu, Esc bỏ), quy cách, trạng thái. Bảng bên phải chỉ để thêm mã:
+ * Mã (loài, F/C, số cắt) · Tên (bán hàng bắt buộc, kiểm dịch, tiếng Anh) · Nhóm · Quy cách · Trạng thái.
  * Không có quyền sửa: chỉ xem. Không xoá mã (ngừng dùng → Inactive).
  */
 /** Nhóm hiển thị của mã: nhóm tiếng Việt, trống thì tiếng Anh. */
@@ -118,6 +120,7 @@ export default function ProductCatalogManager() {
     invalidateProductCatalog();
     setRows((current) => current.map((item) => (item.vtf_itemcode === updated.vtf_itemcode ? { ...item, ...updated } : item)));
   };
+  const salesNameCell = (row: ProductRecord) => <span className="block break-words text-gray-800 dark:text-gray-200">{row.name_vn?.trim() || "—"}</span>;
   const nameCell = (row: ProductRecord) => (
     <>
       {canEdit ? <NameCell row={row} onSaved={applySaved} /> : <span className="block break-words text-gray-800 dark:text-gray-200">{row.name_vn_goc?.trim() || "—"}</span>}
@@ -173,7 +176,11 @@ export default function ProductCatalogManager() {
                   <span className="font-mono text-sm font-semibold text-gray-900 dark:text-white">{row.vtf_itemcode}</span>
                   {statusCell(row)}
                 </div>
-                <div className="text-sm">{nameCell(row)}</div>
+                <div className="text-sm font-medium">{salesNameCell(row)}</div>
+                <div className="text-sm">
+                  <span className="block text-[11px] font-semibold uppercase tracking-wide text-gray-400">{t("productNameVnOriginal")}</span>
+                  {nameCell(row)}
+                </div>
                 {englishLabel(row) && <p className="break-words text-xs text-gray-500 dark:text-gray-400">{englishLabel(row)}</p>}
                 {groupOf(row) && <p className="break-words text-xs text-gray-500 dark:text-gray-400">{t("productGroupVn")}: {groupOf(row)}</p>}
                 {specsCell(row)}
@@ -181,14 +188,15 @@ export default function ProductCatalogManager() {
             ))}
           </ul>
           <div className="custom-scrollbar hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[1040px] table-fixed text-left">
+            <table className="w-full min-w-[1200px] table-fixed text-left">
               <thead className="bg-gray-50 text-[11px] font-bold uppercase tracking-wide text-gray-500 dark:bg-gray-900/50 dark:text-gray-400">
                 <tr>
                   <th className="w-32 px-4 py-3">{t("productCode")}</th>
-                  <th className="w-[24%] px-4 py-3">{t("productNameVnOriginal")}</th>
+                  <th className="w-[18%] px-4 py-3">{t("productNameVn")}</th>
+                  <th className="w-[20%] px-4 py-3">{t("productNameVnOriginal")}</th>
                   <th className="px-4 py-3">{t("productEnglishColumn")}</th>
-                  <th className="w-[12%] px-4 py-3">{t("productGroupVn")}</th>
-                  <th className="w-[26%] px-4 py-3">{t("productAttributes")}</th>
+                  <th className="w-[10%] px-4 py-3">{t("productGroupVn")}</th>
+                  <th className="w-[22%] px-4 py-3">{t("productAttributes")}</th>
                   <th className="w-36 px-4 py-3">{t("productStatus")}</th>
                 </tr>
               </thead>
@@ -196,6 +204,7 @@ export default function ProductCatalogManager() {
                 {items.map((row) => (
                   <tr key={row.vtf_itemcode} className="align-top hover:bg-gray-50/60 dark:hover:bg-white/[0.02]">
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-gray-900 dark:text-white">{row.vtf_itemcode}</td>
+                    <td className="px-4 py-3">{salesNameCell(row)}</td>
                     <td className="px-4 py-2">{nameCell(row)}</td>
                     <td className="px-4 py-3">
                       <span className="block break-words text-gray-600 dark:text-gray-300">{englishLabel(row) || "—"}</span>
@@ -367,7 +376,7 @@ function StatusCell({ row, onSaved }: { row: ProductRecord; onSaved: SavedHandle
 }
 
 /**
- * Ô Tên sản phẩm sửa thẳng trên bảng (người dùng chốt 08/12/2026): gõ rồi Enter / rời ô là lưu (chỉ gửi name_vn_goc), Esc trả về tên cũ. Đang lưu thì
+ * Ô Tên kiểm dịch sửa thẳng trên bảng (người dùng chốt 08/12/2026): gõ rồi Enter / rời ô là lưu (chỉ gửi name_vn_goc), Esc trả về tên cũ. Đang lưu thì
  * khoá ô; lỗi thì báo và trả về tên cũ. Nhật ký UPDATE_MASTER_DATA như bảng sửa.
  */
 type SavedHandler = (updated: Partial<ProductRecord> & { vtf_itemcode: string }, log: ActivityLog) => void;
@@ -474,7 +483,7 @@ function ProductEditor({ code, initial, canEdit, onClose, onSaved }: {
       {options.hint && <span className="block text-xs font-normal text-gray-400">{t(options.hint)}</span>}
     </label>
   );
-  // Mã cũ chưa có tên sản phẩm (name_vn_goc): ô trống thì hiện mờ tên đang dùng tạm (= Loại sản phẩm) + nhắc nhập tên.
+  // Mã cũ chưa có tên kiểm dịch (name_vn_goc): nhắc nhập.
   const nameMissing = !creating && !draft.name_vn_goc.trim();
   const select = (key: TextField, values: Array<{ value: string; labelKey: string }>, hint?: string) => (
     <label className="block min-w-0 space-y-1 text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -499,9 +508,8 @@ function ProductEditor({ code, initial, canEdit, onClose, onSaved }: {
   const previewCode = `${draft.species || "??"}-${draft.cut_no.trim() || "…"}-${state}`;
 
   const save = async () => {
-    // Tên tiếng Anh chỉ bắt buộc khi tạo (sau đó chỉ xem, không gửi lên).
-    // Loại sản phẩm (name_vn) không còn trên màn: tạo mới bắt buộc Tên sản phẩm (BE nhận name_vn = tên này — cột DB bắt buộc).
-    const missing = (creating ? ["name_vn_goc", "name_en"] as TextField[] : []).filter((key) => !draft[key].trim());
+    // Tạo mới bắt buộc Tên bán hàng (name_vn — cố định, sau đó không sửa) + tên tiếng Anh; Tên kiểm dịch nhập sau được (bảng / ô chọn mã).
+    const missing = (creating ? ["name_vn", "name_en"] as TextField[] : []).filter((key) => !draft[key].trim());
     if (missing.length) return notify(t("enterRequiredFields", { fields: missing.map((key) => t(LABEL[key])).join(", ") }), "warning");
     if (creating && !draft.group_vn.trim() && !draft.group_en.trim()) return notify(t("productGroupRequired"), "warning");
     setBusy(true);
@@ -509,7 +517,7 @@ function ProductEditor({ code, initial, canEdit, onClose, onSaved }: {
     try {
       const specText = (list: string[]) => list.join(", ") || "(không có)";
       if (creating) {
-        const body = { ...Object.fromEntries(TEXT_FIELDS.map((key) => [key, draft[key].trim()])), name_vn: draft.name_vn_goc.trim(), thuoc_tinh_kha_dung: specs };
+        const body = { ...Object.fromEntries(TEXT_FIELDS.map((key) => [key, draft[key].trim()])), thuoc_tinh_kha_dung: specs };
         const created = await createDatabaseRow<ProductRecord>(ENDPOINT, body);
         notify(t("catalogAdded", { catalog: t("productLower") }), "success");
         await onSaved({
@@ -582,6 +590,7 @@ function ProductEditor({ code, initial, canEdit, onClose, onSaved }: {
                   <p className="mt-0.5 break-words text-sm text-gray-800 dark:text-gray-100">{englishLabel(draft)}</p>
                 </div>
               )}
+              {field("name_vn", { required: creating, disabled: !creating, hint: "productNameVnHint" })}
               {field("name_vn_goc", {
                 hint: "productNameVnOriginalHint",
                 warning: nameMissing ? t("productNameMissing") : undefined,

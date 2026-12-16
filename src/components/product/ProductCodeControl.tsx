@@ -7,7 +7,9 @@ import { useSystemNotification } from "@/context/SystemNotificationContext";
 import { useProductCatalog } from "@/hooks/useProductCatalog";
 import { suggestProductCode, type ProductCodeChoice, type ProductCodeResult } from "@/services/productApi";
 import type { ProductCodeFields, ProductCodeSuggestion, ProductRecord } from "@/types/product";
-import { buildVtfCode, hasProductName, missingSpec, normalizeItemCodeKey, orderSpecs, searchProducts, specKey, specList, specValues, productNameVn, variantLabel } from "@/utils/productCode";
+import QuarantineNameEditor from "@/components/product/QuarantineNameEditor";
+import { useAuth } from "@/context/AuthContext";
+import { buildVtfCode, hasProductName, missingSpec, normalizeItemCodeKey, orderSpecs, productNameOf, searchProducts, specKey, specList, specValues, variantLabel, type ProductNameKind } from "@/utils/productCode";
 
 const LINK = "text-[11px] font-semibold text-brand-600 hover:text-brand-700 disabled:opacity-50 dark:text-brand-300";
 const CHIP = "max-w-full break-all rounded-md border border-brand-200 px-2 py-0.5 text-[11px] font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:border-brand-500/40 dark:text-brand-300";
@@ -39,9 +41,12 @@ function cachedSuggestion(name: string, factoryName: string, itemCode: string): 
  * Chọn mã / Đổi mã mở hộp thoại chỉ để chọn MÃ (gợi ý + tìm danh mục); quy cách chọn ở ô bên ngoài (người dùng chốt). Giữ mã cũ thì giữ quy
  * cách; đổi sang mã khác thì quy cách của dòng bỏ trống (quy cách thuộc từng mã). Chọn xong BE tự ghi nhớ
  * tên hàng NCC (+ item code nhà máy) vào mã để lần sau tự điền.
+ * Tên hiện (người dùng chốt 16/12/2026): phần XNK (đơn quốc tế) truyền nameKind="quarantine" → chỉ hiện Tên kiểm dịch (name_vn_goc) + nút Sửa tên kiểm dịch;
+ * chỗ khác (mua trong nước, kho) mặc định Tên bán hàng (name_vn). Mã chưa có tên kiểm dịch không chọn được (BE PRODUCT_NAME_MISSING) → nút nhập tên
+ * kiểm dịch ngay tại chỗ (QuarantineNameEditor, cần quyền sửa Danh mục sản phẩm).
  */
 export default function ProductCodeControl({
-  value, lineName, source, canEdit, onConfirm, onSaved, inline = false,
+  value, lineName, source, canEdit, onConfirm, onSaved, inline = false, nameKind = "sales",
 }: {
   value: ProductCodeFields | null;
   lineName: string;
@@ -52,8 +57,12 @@ export default function ProductCodeControl({
   onSaved?: () => void | Promise<void>;
   /** Một hàng (nhãn · mã · tên · quy cách · Đổi mã, thiếu chỗ thì xuống dòng) — bảng Chi tiết đơn hàng, cùng kiểu hàng nhà máy bên trên. */
   inline?: boolean;
+  /** Tên tiếng Việt hiện trên ô: "quarantine" = Tên kiểm dịch (phần XNK), "sales" = Tên bán hàng (mặc định). */
+  nameKind?: ProductNameKind;
 }) {
   const { t } = useLanguage();
+  const { can } = useAuth();
+  const canEditName = can("catalogProducts", "edit");
   const { notify } = useSystemNotification();
   const { products, byCode, reload } = useProductCatalog();
   const [open, setOpen] = useState(false);
@@ -120,7 +129,9 @@ export default function ProductCodeControl({
           <span className="inline-block max-w-full break-all rounded-md bg-gray-900 px-2 py-0.5 font-mono text-xs font-semibold text-white dark:bg-white/10">
             {buildVtfCode(code, spec)}
           </span>
-          <p className="break-words text-xs text-gray-700 dark:text-gray-300">{product ? variantLabel(product, spec) : "—"}</p>
+          <p className="break-words text-xs text-gray-700 dark:text-gray-300">{product ? variantLabel(product, spec, nameKind) || "—" : "—"}</p>
+          {nameKind === "quarantine" && product && !hasProductName(product) && <p className="text-[11px] text-warning-700 dark:text-warning-300">{t("productQuarantineMissing")}</p>}
+          {nameKind === "quarantine" && product && canEdit && <QuarantineNameEditor key={`${product.vtf_itemcode}|${product.name_vn_goc ?? ""}`} product={product} />}
           {needsSpec && <p className="text-[11px] text-warning-700 dark:text-warning-300">{t("productCodePickSpec")}</p>}
           {canEdit && (
             // Mọi quy cách của mã: quy cách của dòng tô đậm (một dòng có thể nhiều); bấm để bật / tắt; "+ Mới" gõ quy cách chưa có.
@@ -185,8 +196,9 @@ export default function ProductCodeControl({
             )}
             <span className="text-[10px] font-semibold text-brand-600 dark:text-brand-300">{t(canEdit && hintNamed ? "productCodeSuggestedClick" : "productCodeSuggested")}</span>
           </div>
-          {!hintNamed && <p className="text-[11px] text-warning-700 dark:text-warning-300">{t("productCodeNoName")}</p>}
-          <p className="break-words text-xs text-gray-700 dark:text-gray-300">{variantLabel(hintProduct, hint?.quy_cach)}</p>
+          {!hintNamed && <p className="text-[11px] text-warning-700 dark:text-warning-300">{t(canEdit && canEditName ? "productCodeNoName" : "productCodeNoNameAsk")}</p>}
+          {!hintNamed && canEdit && <QuarantineNameEditor key={hintProduct.vtf_itemcode} product={hintProduct} />}
+          <p className="break-words text-xs text-gray-700 dark:text-gray-300">{variantLabel(hintProduct, hint?.quy_cach, nameKind) || "—"}</p>
           {!hintReady && <p className="text-[11px] text-warning-700 dark:text-warning-300">{t("productCodePickSpec")}</p>}
           {canEdit && hintNamed && !hintReady && (
             // Gợi ý nhận ra mã nhưng chưa rõ quy cách: bấm một quy cách có sẵn là gán luôn mã + quy cách.
@@ -213,6 +225,7 @@ export default function ProductCodeControl({
           lineName={lineName}
           initialProduct={code || hint?.vtf_itemcode || ""}
           hint={hint}
+          nameKind={nameKind}
           busy={busy}
           onClose={() => setOpen(false)}
           // Giữ mã đang có → giữ quy cách của dòng; chọn đúng mã gợi ý → quy cách gợi ý; mã khác → chưa có quy cách (chọn ở ô bên ngoài).
@@ -229,17 +242,20 @@ export default function ProductCodeControl({
 
 /** Hộp chọn MÃ sản phẩm công ty cho một dòng: gợi ý theo tên + tìm trong danh mục. Không chọn quy cách ở đây (ô bên ngoài đã có). */
 function ProductCodePicker({
-  products, lineName, initialProduct, hint, busy, onClose, onConfirm,
+  products, lineName, initialProduct, hint, nameKind, busy, onClose, onConfirm,
 }: {
   products: ProductRecord[];
   lineName: string;
   initialProduct: string;
   hint: ProductCodeSuggestion | null;
+  nameKind: ProductNameKind;
   busy: boolean;
   onClose: () => void;
   onConfirm: (vtfItemcode: string) => Promise<void>;
 }) {
   const { t } = useLanguage();
+  const { can } = useAuth();
+  const canEditName = can("catalogProducts", "edit");
   const byCode = useMemo(() => new Map(products.map((product) => [product.vtf_itemcode, product])), [products]);
   const [query, setQuery] = useState("");
   const [productCode, setProductCode] = useState(initialProduct);
@@ -250,7 +266,8 @@ function ProductCodePicker({
 
   useEffect(() => {
     // preventDefault: bảng trượt bên dưới (phiếu kho) bỏ qua Esc đã xử lý — Esc chỉ đóng hộp này.
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) { event.preventDefault(); onClose(); } };
+    // Esc đã được ô nhập tên kiểm dịch xử lý (defaultPrevented) thì không đóng hộp.
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy && !event.defaultPrevented) { event.preventDefault(); onClose(); } };
     document.addEventListener("keydown", onKey);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -261,22 +278,26 @@ function ProductCodePicker({
     const item = byCode.get(code);
     const named = hasProductName(item);
     const active = named && code === productCode;
+    const noNameText = t(canEditName ? "productCodeNoName" : "productCodeNoNameAsk");
     return (
-      <button
-        key={code}
-        type="button"
-        disabled={!named}
-        onClick={() => setProductCode(code)}
-        title={named ? undefined : t("productCodeNoName")}
-        className={`flex w-full min-w-0 items-start gap-2 rounded-lg border px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60 ${active ? "border-brand-400 bg-brand-50 dark:border-brand-500/60 dark:bg-brand-500/10" : "border-gray-200 hover:bg-gray-50 disabled:hover:bg-transparent dark:border-gray-700 dark:hover:bg-white/[0.03]"}`}
-      >
-        <span className="shrink-0 font-mono text-xs font-semibold text-gray-900 dark:text-white">{code}</span>
-        <span className="min-w-0 flex-1">
-          <span className="block break-words text-gray-800 dark:text-gray-200">{productNameVn(item) || "—"}</span>
-          <span className="block break-words text-xs text-gray-400">{item?.name_en}{extra ? ` · ${extra}` : ""}</span>
-          {!named && <span className="block text-[11px] font-semibold text-warning-700 dark:text-warning-300">{t("productCodeNoName")}</span>}
-        </span>
-      </button>
+      <div key={code} className="space-y-1">
+        <button
+          type="button"
+          disabled={!named}
+          onClick={() => setProductCode(code)}
+          title={named ? undefined : noNameText}
+          className={`flex w-full min-w-0 items-start gap-2 rounded-lg border px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60 ${active ? "border-brand-400 bg-brand-50 dark:border-brand-500/60 dark:bg-brand-500/10" : "border-gray-200 hover:bg-gray-50 disabled:hover:bg-transparent dark:border-gray-700 dark:hover:bg-white/[0.03]"}`}
+        >
+          <span className="shrink-0 font-mono text-xs font-semibold text-gray-900 dark:text-white">{code}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block break-words text-gray-800 dark:text-gray-200">{productNameOf(item, nameKind) || "—"}</span>
+            <span className="block break-words text-xs text-gray-400">{item?.name_en}{extra ? ` · ${extra}` : ""}</span>
+            {!named && <span className="block text-[11px] font-semibold text-warning-700 dark:text-warning-300">{noNameText}</span>}
+          </span>
+        </button>
+        {/* Mã chưa có tên kiểm dịch: nhập ngay tại đây (người dùng chốt 16/12/2026) — lưu xong danh mục tải lại, mã chọn được. */}
+        {!named && item && <div className="pl-3"><QuarantineNameEditor product={item} onSaved={() => setProductCode(code)} /></div>}
+      </div>
     );
   };
 
@@ -309,7 +330,7 @@ function ProductCodePicker({
           </section>
           {product && (
             <p className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-700 dark:bg-white/[0.03] dark:text-gray-200">
-              <span className="font-mono font-semibold">{product.vtf_itemcode}</span> · {productNameVn(product)}
+              <span className="font-mono font-semibold">{product.vtf_itemcode}</span> · {productNameOf(product, nameKind)}
               <span className="mt-1 block text-gray-500">{t("productCodeWillRemember")}</span>
             </p>
           )}

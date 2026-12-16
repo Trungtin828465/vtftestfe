@@ -815,6 +815,8 @@ export default function ReceiptSlipDrawer({ target, slipCode, onClose, onChanged
             {line.missing.includes("ma_sp") && (
               <ProductCodeControl
                 value={{ vtf_itemcode: line.vtf_itemcode, quy_cach: line.quy_cach }}
+                // Hàng theo container: tên nhập kho = tên thú y (người dùng chốt 16/12/2026); đơn trong nước: tên bán hàng.
+                nameKind={line.id_chi_tiet_container ? "quarantine" : "sales"}
                 lineName={line.ten_hang || ""}
                 source={line.id_chi_tiet_container ? { factoryName: line.factoryName, itemCode: line.itemCode } : undefined}
                 canEdit={!busy}

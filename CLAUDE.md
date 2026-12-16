@@ -274,6 +274,20 @@ tài liệu có thể chưa kịp cập nhật — luôn đối chiếu code. H�
 
 - Người dùng chốt: danh mục sản phẩm là dữ liệu chuẩn duy nhất (quy cách `thuoc_tinh_kha_dung` = mảng chữ, không nhãn / nhóm; ghi nhớ JSON
   `ghi_nho`), không bảng phụ. Dòng hàng `quy_cach` = danh sách (một dòng nhiều quy cách).
+- **Hai tên tiếng Việt** (người dùng chốt 16/12/2026 — thay các ghi chú 07–08/12/2026 bên dưới về "Tên sản phẩm" / "Loại sản phẩm"; BE DEPLOY.md 8.115):
+  `name_vn_goc` = **Tên kiểm dịch** (khai báo kiểm dịch, tem phụ, ảnh kiểm dịch, phần XNK — sửa linh hoạt); `name_vn` = **Tên bán hàng** (tên chung cố định,
+  mọi phần khác hiển thị bằng tên này). Hàm `utils/productCode.ts`: `productNameOf(sp, "quarantine" | "sales")`, `quarantineName` (tên mặc định của mã), `salesName`. Danh mục › Sản phẩm: cột Tên bán hàng (chỉ xem, bắt buộc khi thêm mã) + Tên kiểm dịch
+  (`NameCell`). Ô chọn mã (`ProductCodeControl`, mua trong nước / phiếu kho — tên bán hàng) có nút Nhập tên kiểm dịch cho mã chưa có tên
+  (`components/product/QuarantineNameEditor.tsx`, quyền `catalogProducts:edit`, nhật ký `UPDATE_MASTER_DATA`) — mã chưa có tên kiểm dịch vẫn không chọn được.
+- Khối 03 Xuất nhập khẩu: mỗi B/L có hai ô nhập tay **Số đơn ĐK kiểm dịch** · **Số tờ khai** (`BILL_NUMBER_FIELDS` trong `ShipmentDetailView`, người dùng chốt 16/12/2026, BE DEPLOY.md 8.117); tìm đơn ở trang chủ được theo hai số này.
+- **Bảng Chi tiết đơn hàng (khối 02, đơn quốc tế) — popup Sửa** (người dùng duyệt bản vẽ canvas 16/12/2026; chỉ khối 02, khối khác giữ nguyên): cột Item code / Nhà máy /
+  Mã SP chỉ xem (`ItemCodeSummary` trong `ShipmentDetailView`: hàng 1 item code · nhà máy — chưa có mã SP thì "Chưa chọn mã…" đỏ ngay trên hàng này; hàng 2 **tên kiểm dịch** – quy cách, không hiện mã) + nút **Sửa** →
+  `components/shipment/ItemCodeDialog.tsx` (Item code · Nhà máy `FactoryPicker` · Mã SP công ty (ô tìm, gợi ý theo tên hàng NCC) · Quy cách (ô tick, + thêm) ·
+  Tên kiểm dịch — **của riêng đơn** (`ten_thu_y` của dòng item code, BE DEPLOY.md 8.116: cùng mã mỗi đơn có thể một tên; đọc bằng `lineVetName` / `lineExternalName`, không đọc thẳng danh mục);
+  người có `catalogProducts:edit` có thêm ô tick "Dùng tên này cho các đơn sau"; Lưu một lần). Dòng hàng đã lưu: popup ghi thẳng DB (item code CRUD — dòng chưa có
+  item code thì tạo; `confirmInternationalProductCode` kèm `ten_thu_y`) rồi tải lại đơn — nút khoá khi bảng còn thay đổi chưa lưu. Dòng mới chưa lưu:
+  popup chỉ sửa item code + nhà máy vào form (lưu bằng thanh Lưu thay đổi), chọn mã sau khi lưu dòng. Không còn `ProductCodeControl` / ô nhập item code trong bảng
+  (trừ chế độ `fullEditing` cũ, không còn nút bật).
 - Danh mục › Sản phẩm (`master-data` `?catalog=products`, endpoint `danh-muc-san-pham`, quyền `catalogProducts`: mọi role xem) dùng **màn riêng**
   `components/product/ProductCatalogManager.tsx`, không dùng danh sách / form chung của master-data (người dùng chốt 17/11/2026: bớt rối).
   Người dùng chốt 07/12/2026: **Tên sản phẩm** = `name_vn_goc` (trống thì danh mục hiện "—" + nhắc chưa nhập tên, **không** lấy Loại thay — người dùng chốt 07/12/2026; nơi khác như tem phụ / ô chọn mã vẫn dùng `productNameVn`), **Loại sản phẩm** = `name_vn`; tên tiếng Anh (`name_en`)
@@ -286,8 +300,8 @@ tài liệu có thể chưa kịp cập nhật — luôn đối chiếu code. H�
 - Đã bỏ trang Danh mục › Quy cách sản phẩm (`/product-specs`) — quy cách và ghi nhớ xem / sửa ngay trong bảng sửa sản phẩm.
 - Ô mã trên dòng hàng: `components/product/ProductCodeControl.tsx` — dòng có 2 trường `vtf_itemcode` + `quy_cach`; hiện VTF code ghép
   (`buildVtfCode`) + "tên – quy cách"; hiện mọi quy cách của mã, quy cách của dòng có ✓ — bấm để bật / tắt (lưu ngay, bỏ hết được — lưu `[]`; so trùng theo VTF code `specKey`); chỉ hiện khi sửa được đơn (đơn quốc tế: `canEditDetails`, không có ở đơn huỷ / lưu trữ); "+ Quy cách mới" gõ ngay trên dòng (BE thêm vào danh mục, kể cả mã chưa có quy cách); dòng trống → hiện mã gợi ý, bấm vào mã là chọn luôn (không còn nút "Dùng mã này"). Hộp Chọn mã / Đổi mã
-  chỉ chọn mã (quy cách chọn ở ô bên ngoài; đổi sang mã khác thì quy cách trống). Chọn mã là BE tự ghi nhớ. Mã chưa có Tên sản phẩm (`name_vn_goc`, `hasProductName`) hiện mờ, không chọn được (BE 400 `PRODUCT_NAME_MISSING`, tự điền cũng bỏ qua — BE DEPLOY.md 8.70) để tem phụ luôn có tên hàng. Dùng ở `PurchaseDetailsTable` (đơn quốc tế, chỉ khi không ở chế độ Sửa) và
-  trang chi tiết đơn trong nước. Mã chỉ đổi qua `services/productApi.ts`.
+  chỉ chọn mã (quy cách chọn ở ô bên ngoài; đổi sang mã khác thì quy cách trống). Chọn mã là BE tự ghi nhớ. Mã chưa có Tên sản phẩm (`name_vn_goc`, `hasProductName`) hiện mờ, không chọn được (BE 400 `PRODUCT_NAME_MISSING`, tự điền cũng bỏ qua — BE DEPLOY.md 8.70) để tem phụ luôn có tên hàng. Dùng ở trang chi tiết đơn trong nước và
+  bảng trượt phiếu nhập kho (đơn quốc tế dùng popup `ItemCodeDialog` — mục trên). Mã chỉ đổi qua `services/productApi.ts`.
 - Kiểu `types/product.ts`, danh mục `hooks/useProductCatalog.ts` (cache `listCatalogRows`; `reload` / `invalidateProductCatalog` báo mọi ô trên trang cùng đọc lại), hàm thuần
   `utils/productCode.ts` (test `tests/productCode.test.mjs`).
 

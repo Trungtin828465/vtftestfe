@@ -42,13 +42,13 @@ import { distinctSuggestions } from "@/utils/transportSuggestions";
 import OcrLoadingCard, { InlineSpinner } from "./OcrLoadingCard";
 import SupplierPicker from "./SupplierPicker";
 import FactoryPicker from "./FactoryPicker";
-import { describeFactoryChoice, factoryChoiceFromItem, factoryChoicePayload, factoryLabel, factorySaveNotice, isFactoryChoiceEmpty, sameFactoryChoice, type FactoryChoice, type FactorySaveResult } from "@/utils/factoryCatalog";
+import { describeFactoryChoice, EMPTY_FACTORY_CHOICE, factoryChoiceFromItem, factoryChoicePayload, factoryLabel, factorySaveNotice, isFactoryChoiceEmpty, sameFactoryChoice, type FactoryChoice, type FactorySaveResult } from "@/utils/factoryCatalog";
 import InternationalPaymentStatus from "./InternationalPaymentStatus";
 import UnsavedChangesBar, { UNSAVED_BAR_SPACER, useSaveShortcut } from "@/components/common/UnsavedChangesBar";
 import { CHANGED_DOT, FIELD_LABEL, fieldInputClass } from "@/utils/fieldInputClass";
-import ProductCodeControl from "@/components/product/ProductCodeControl";
-import { confirmInternationalProductCode } from "@/services/productApi";
-import { productNameVn } from "@/utils/productCode";
+import ItemCodeDialog from "./ItemCodeDialog";
+import type { ProductRecord } from "@/types/product";
+import { lineExternalName, lineVetName, specValues } from "@/utils/productCode";
 import { saveInspectionCartons } from "@/services/warehouseApi";
 import { useProductCatalog } from "@/hooks/useProductCatalog";
 
@@ -808,6 +808,7 @@ function PurchaseDetailsTable({
   fullEditing,
   dirty,
   originals,
+  orderCode,
 }: {
   group: Omit<DetailFieldGroup, "fields">;
   details: PurchaseDetailWithItems[];
@@ -836,7 +837,12 @@ function PurchaseDetailsTable({
   dirty: boolean;
   /** Dòng hàng đã lưu (tô ô đã sửa chưa lưu). */
   originals: PurchaseDetailWithItems[];
+  /** Số hợp đồng — ghi nhật ký khi lưu từ popup. */
+  orderCode: string;
 }) {
+  const { byCode: productByCode } = useProductCatalog();
+  /** Dòng item code đang mở popup Sửa (item code · nhà máy · mã SP · quy cách · tên kiểm dịch). */
+  const [dialogTarget, setDialogTarget] = useState<{ detail: PurchaseDetailWithItems; detailIndex: number; item: PurchaseItemCodeRecord | null } | null>(null);
   const originalOf = (detailId: string) => originals.find((item) => item.id_chi_tiet === detailId);
   const cellChanged = (detail: PurchaseDetailWithItems, field: keyof PurchaseDetailRecord) => (detail.id_chi_tiet.startsWith("new-")
     ? Boolean(String(detail[field] ?? "").trim())
@@ -906,7 +912,21 @@ function PurchaseDetailsTable({
                     onChange={(value) => onChange(detail.id_chi_tiet, "ten_hang", value)} />}
                 <td data-label={translate("itemCode")} className={`px-4 py-3 ${STACK_CELL}`}>
                   <div className="space-y-2">
-                    {item && (editing ? (
+                    {!fullEditing ? (
+                      // Chỉ xem: item code · nhà máy, mã SP công ty, tên kiểm dịch – quy cách + nút Sửa mở popup (người dùng chốt 16/12/2026).
+                      <ItemCodeSummary
+                        detail={detail}
+                        item={item}
+                        factoryChoice={item ? factoryChoices[item.id_item_code] ?? factoryChoiceFromItem(item) : EMPTY_FACTORY_CHOICE}
+                        factories={factories}
+                        product={item?.vtf_itemcode ? productByCode.get(item.vtf_itemcode) : undefined}
+                        editing={editing}
+                        // Dòng hàng đã lưu: popup ghi thẳng DB rồi tải lại đơn → khoá khi bảng còn thay đổi chưa lưu. Dòng mới: popup chỉ sửa form.
+                        canOpen={editing && (detail.id_chi_tiet.startsWith("new-") || (productCode.canEdit && !dirty))}
+                        translate={translate}
+                        onOpen={() => setDialogTarget({ detail, detailIndex, item })}
+                      />
+                    ) : item && (editing ? (
                       <div className="flex min-w-0 flex-wrap items-start gap-1.5">
                         <input value={item.item_code || ""} onChange={(event) => onItemChange(detail.id_chi_tiet, item.id_item_code, "item_code", event.target.value)} placeholder="Item code" aria-label={translate("itemCode")} className={fieldInputClass(itemChanged(item), "h-9 px-2 text-xs md:h-8", "flex-[1_1_6rem] md:max-w-[8rem]")} />
                         <div className="min-w-0 flex-[4_1_16rem]">
@@ -929,20 +949,6 @@ function PurchaseDetailsTable({
                         {item.id_nha_may && <span className="break-words rounded-md bg-blue-50 px-2 py-1 text-xs text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">{factoryLabel(factories.find((factory) => factory.id_nha_may === item.id_nha_may)) || item.id_nha_may}</span>}
                       </div>
                     ) : null)}
-                    {!fullEditing && !detail.id_chi_tiet.startsWith("new-") && (
-                      <ProductCodeControl
-                        inline
-                        value={item && !item.id_item_code.startsWith("new-item-") ? item : null}
-                        lineName={detail.ten_hang}
-                        canEdit={productCode.canEdit && !dirty}
-                        source={{
-                          itemCode: item?.item_code,
-                          factoryName: item?.id_nha_may ? factories.find((factory) => factory.id_nha_may === item.id_nha_may)?.ten_nha_may : null,
-                        }}
-                        onConfirm={(choice) => confirmInternationalProductCode(item && !item.id_item_code.startsWith("new-item-") ? { id_item_code: item.id_item_code } : { id_chi_tiet: detail.id_chi_tiet }, choice)}
-                        onSaved={productCode.onSaved}
-                      />
-                    )}
                     {allocatedPackages && itemCount > 1 && (
                       <p className="text-[11px] text-gray-400">{translate("itemPackageCount")}: {allocatedPackages}{detail.don_vi_kien ? ` ${detail.don_vi_kien}` : ""}</p>
                     )}
@@ -1006,7 +1012,78 @@ function PurchaseDetailsTable({
           </tbody>
         </table>
       </div>
+      {dialogTarget && (
+        <ItemCodeDialog
+          mode={dialogTarget.detail.id_chi_tiet.startsWith("new-") ? "local" : "save"}
+          orderCode={orderCode}
+          lineNo={dialogTarget.detailIndex + 1}
+          lineName={dialogTarget.detail.ten_hang}
+          detailId={dialogTarget.detail.id_chi_tiet}
+          item={dialogTarget.item}
+          factoryChoice={dialogTarget.item ? factoryChoices[dialogTarget.item.id_item_code] ?? factoryChoiceFromItem(dialogTarget.item) : EMPTY_FACTORY_CHOICE}
+          factories={factories}
+          suppliers={suppliers}
+          supplier={supplier}
+          onLocalApply={(itemCode, choice) => {
+            const target = dialogTarget.item;
+            if (!target) return;
+            onItemChange(dialogTarget.detail.id_chi_tiet, target.id_item_code, "item_code", itemCode);
+            onFactoryChange(target.id_item_code, choice);
+          }}
+          onSaved={productCode.onSaved}
+          onClose={() => setDialogTarget(null)}
+        />
+      )}
     </section>
+  );
+}
+
+/**
+ * Ô "Item code / Nhà máy / Mã SP công ty" của bảng Chi tiết đơn hàng — chỉ xem (người dùng chốt 16/12/2026): item code · nhà máy, mã SP công ty (VTF code),
+ * TÊN KIỂM DỊCH – quy cách (phần XNK chỉ hiện tên kiểm dịch), nút Sửa mở ItemCodeDialog. Dòng hàng mới chưa lưu chưa có mã SP.
+ */
+function ItemCodeSummary({ detail, item, factoryChoice, factories, product, editing, canOpen, translate, onOpen }: {
+  detail: PurchaseDetailWithItems;
+  item: PurchaseItemCodeRecord | null;
+  factoryChoice: FactoryChoice;
+  factories: FactoryRecord[];
+  product: ProductRecord | undefined;
+  editing: boolean;
+  canOpen: boolean;
+  translate: (key: string) => string;
+  onOpen: () => void;
+}) {
+  const factoryText = describeFactoryChoice(factoryChoice, factories).label;
+  const specs = specValues(item?.quy_cach);
+  const name = lineVetName(item, product);
+  const savedDetail = !detail.id_chi_tiet.startsWith("new-");
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-3">
+      <div className="min-w-0">
+        {/* Hàng 1: item code · nhà máy (chưa chọn mã SP thì báo đỏ ngay trên hàng này). Hàng 2: tên kiểm dịch – quy cách, không hiện mã (người dùng chốt 16/12/2026). */}
+        <p className="break-words text-xs text-gray-500 dark:text-gray-400">
+          {[item?.item_code?.trim() || translate("icdNoItemCode"), factoryText].filter(Boolean).join(" · ")}
+          {savedDetail && !item?.vtf_itemcode && <span className="text-error-600 dark:text-error-400"> · {translate("icdNoProduct")}</span>}
+        </p>
+        {savedDetail && item?.vtf_itemcode && (
+          <p className="mt-0.5 break-words text-sm text-gray-800 dark:text-gray-200">
+            {name || <span className="text-warning-700 dark:text-warning-400">{translate("productQuarantineMissing")}</span>}
+            {specs.length > 0 && ` – ${specs.join(", ")}`}
+          </p>
+        )}
+      </div>
+      {editing && (
+        <button
+          type="button"
+          disabled={!canOpen}
+          onClick={onOpen}
+          title={canOpen ? undefined : translate("productCodeSaveFirst")}
+          className="h-9 shrink-0 rounded-lg border border-gray-300 bg-white px-3.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200"
+        >
+          {translate("icdEdit")}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -1157,11 +1234,20 @@ type BillForm = {
   ma_bl: string;
   carrierName: string;
   containers: Array<{ id_bl_container: string; ma_container: string }>;
-};
+} & Record<BillNumberField, string>;
+
+/** Số giấy tờ nhập tay của từng B/L (người dùng chốt 16/12/2026): đơn đăng ký kiểm dịch, tờ khai hải quan. */
+type BillNumberField = "so_don_kiem_dich" | "so_to_khai";
+const BILL_NUMBER_FIELDS: Array<{ field: BillNumberField; labelKey: string; logLabel: string }> = [
+  { field: "so_don_kiem_dich", labelKey: "billQuarantineNumber", logLabel: "Số đơn ĐK kiểm dịch" },
+  { field: "so_to_khai", labelKey: "billDeclarationNumber", logLabel: "Số tờ khai" },
+];
+const normalizeBillNumber = (value: string | null | undefined) => String(value || "").replace(/\s+/g, " ").trim();
 
 /** Danh sách B/L / container khác DB (thêm / sửa / bớt dòng). */
 function isBillFormsDirty(forms: BillForm[], originals: BillForm[]): boolean {
   const key = (bills: BillForm[]) => JSON.stringify(bills.map((bill) => [bill.id_xnk, bill.ma_bl.trim(),
+    BILL_NUMBER_FIELDS.map(({ field }) => normalizeBillNumber(bill[field])),
     bill.containers.map((container) => [container.id_bl_container, container.ma_container.trim()])]));
   return key(forms) !== key(originals);
 }
@@ -1182,6 +1268,8 @@ function billFormsFromDatabase(database?: PostgresShipmentRelations): BillForm[]
     id_xnk: bill.id_xnk,
     ma_bl: bill.ma_bl || "",
     carrierName: bill.carrier?.ten_hang_tau || "",
+    so_don_kiem_dich: bill.so_don_kiem_dich || "",
+    so_to_khai: bill.so_to_khai || "",
     containers: bill.containers.map((container) => ({ id_bl_container: container.id_bl_container, ma_container: container.ma_container || "" })),
   }));
 }
@@ -1236,6 +1324,9 @@ function BillContainerEditor({
                     {containers.length > 0 ? (
                       <span className="break-all font-mono text-sm font-semibold text-cyan-700 dark:text-cyan-300">{containers.join(", ")}</span>
                     ) : <span className="text-sm text-gray-400">{translate("noContainersForBill")}</span>}
+                    {BILL_NUMBER_FIELDS.map(({ field, labelKey }) => (
+                      <p key={field} className="mt-1 break-all text-xs text-gray-500 dark:text-gray-400">{translate(labelKey)}: <span className="font-mono font-semibold text-gray-800 dark:text-gray-200">{bill[field].trim() || "—"}</span></p>
+                    ))}
                   </td>
                 </tr>
               );
@@ -1290,11 +1381,25 @@ function BillContainerEditor({
               </button>
             </div>
           </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:col-span-2 md:gap-3">
+            {BILL_NUMBER_FIELDS.map(({ field, labelKey }) => (
+              <label key={field} className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-gray-600 dark:text-gray-300">
+                <span>{translate(labelKey)}</span>
+                <input
+                  value={bill[field]}
+                  maxLength={50}
+                  onChange={(event) => updateBill(bill.id_xnk, (current) => ({ ...current, [field]: event.target.value }))}
+                  placeholder={translate("billNumberFieldPlaceholder")}
+                  className={inputClass}
+                />
+              </label>
+            ))}
+          </div>
         </div>
       ))}
       <button
         type="button"
-        onClick={() => onChange([...bills, { id_xnk: `${NEW_BILL_PREFIX}${Date.now()}-${bills.length}`, ma_bl: "", carrierName: "", containers: [{ id_bl_container: `${NEW_BILL_CONTAINER_PREFIX}${Date.now()}-0`, ma_container: "" }] }])}
+        onClick={() => onChange([...bills, { id_xnk: `${NEW_BILL_PREFIX}${Date.now()}-${bills.length}`, ma_bl: "", carrierName: "", so_don_kiem_dich: "", so_to_khai: "", containers: [{ id_bl_container: `${NEW_BILL_CONTAINER_PREFIX}${Date.now()}-0`, ma_container: "" }] }])}
         className="w-fit rounded-lg border border-brand-200 bg-white px-3 py-1.5 text-xs font-semibold text-brand-600 hover:bg-brand-50 dark:border-brand-500/30 dark:bg-gray-900 dark:text-brand-300"
       >
         {translate("addBill")}
@@ -2047,8 +2152,8 @@ export default function ShipmentDetailView({ shipment, onBack, onRefresh }: Ship
         const draft = inspectionDrafts[detail.id_chi_tiet_container];
         return {
           id: detail.id_chi_tiet_container,
-          nameVn: item?.vtf_itemcode ? productNameVn(productByCode.get(item.vtf_itemcode)) : "",
-          label: (item?.vtf_itemcode ? productNameVn(productByCode.get(item.vtf_itemcode)) : "") || owner?.ten_hang || item?.item_code || detail.id_item_code,
+          nameVn: item?.vtf_itemcode ? lineExternalName(item, productByCode.get(item.vtf_itemcode)) : "",
+          label: (item?.vtf_itemcode ? lineExternalName(item, productByCode.get(item.vtf_itemcode)) : "") || owner?.ten_hang || item?.item_code || detail.id_item_code,
           saved,
           mo: draft?.mo ?? countText(saved.mo),
           mau: draft?.mau ?? countText(saved.mau),
@@ -2699,8 +2804,9 @@ export default function ShipmentDetailView({ shipment, onBack, onRefresh }: Ship
   /** So form B/L / container với DB: trả về các thay đổi cần ghi, hoặc lỗi để báo người dùng. */
   const collectBillChanges = (): {
     error?: string;
-    changedBills: Array<{ id: string; before: string; after: string }>;
-    newBills: Array<{ code: string; containers: string[] }>;
+    /** B/L đã có: code = số B/L sau khi sửa, patch = các cột đổi, changes = câu nhật ký cũ → mới. */
+    changedBills: Array<{ id: string; code: string; patch: Partial<XnkRecord>; changes: string[] }>;
+    newBills: Array<{ code: string; containers: string[]; numbers: Record<BillNumberField, string | null> }>;
     changedContainers: Array<{ id: string; before: string; after: string }>;
     newContainers: Array<{ billId: string; billCode: string; code: string }>;
   } => {
@@ -2709,7 +2815,8 @@ export default function ShipmentDetailView({ shipment, onBack, onRefresh }: Ship
     const originalContainers = originalBills.flatMap((bill) => bill.containers);
     // Dòng B/L mới để trống hoàn toàn thì bỏ qua (bấm "Thêm B/L" nhầm).
     const keptBills = billForms.filter((bill) => !bill.id_xnk.startsWith(NEW_BILL_PREFIX)
-      || normalizeBillCode(bill.ma_bl) || bill.containers.some((container) => normalizeContainerCode(container.ma_container)));
+      || normalizeBillCode(bill.ma_bl) || bill.containers.some((container) => normalizeContainerCode(container.ma_container))
+      || BILL_NUMBER_FIELDS.some(({ field }) => normalizeBillNumber(bill[field])));
     // Chỉ bắt lỗi ở dòng mới / dòng vừa sửa: B/L, container cũ trong DB vốn trống mà không đụng tới thì không chặn lưu.
     const billTouched = (bill: BillForm) => {
       const original = originalBills.find((item) => item.id_xnk === bill.id_xnk);
@@ -2734,8 +2841,22 @@ export default function ShipmentDetailView({ shipment, onBack, onRefresh }: Ship
 
     const changedBills = keptBills.flatMap((bill) => {
       const original = originalBills.find((item) => item.id_xnk === bill.id_xnk);
-      if (!original || normalizeBillCode(original.ma_bl) === normalizeBillCode(bill.ma_bl)) return [];
-      return [{ id: bill.id_xnk, before: original.ma_bl, after: normalizeBillCode(bill.ma_bl) }];
+      if (!original) return [];
+      const code = normalizeBillCode(bill.ma_bl);
+      const patch: Partial<XnkRecord> = {};
+      const changes: string[] = [];
+      if (normalizeBillCode(original.ma_bl) !== code) {
+        patch.ma_bl = code;
+        changes.push(`Số B/L: ${original.ma_bl || "(trống)"} → ${code}`);
+      }
+      for (const { field, logLabel } of BILL_NUMBER_FIELDS) {
+        const before = normalizeBillNumber(original[field]);
+        const after = normalizeBillNumber(bill[field]);
+        if (before === after) continue;
+        patch[field] = after || null;
+        changes.push(`B/L ${code || "(trống)"} ${logLabel}: ${before || "(trống)"} → ${after || "(trống)"}`);
+      }
+      return changes.length ? [{ id: bill.id_xnk, code, patch, changes }] : [];
     });
     const changedContainers = keptBills.flatMap((bill) => bill.containers.flatMap((container) => {
       const original = originalContainers.find((item) => item.id_bl_container === container.id_bl_container);
@@ -2747,6 +2868,7 @@ export default function ShipmentDetailView({ shipment, onBack, onRefresh }: Ship
       .map((bill) => ({
         code: normalizeBillCode(bill.ma_bl),
         containers: bill.containers.map((container) => normalizeContainerCode(container.ma_container)).filter(Boolean),
+        numbers: { so_don_kiem_dich: normalizeBillNumber(bill.so_don_kiem_dich) || null, so_to_khai: normalizeBillNumber(bill.so_to_khai) || null },
       }));
     const newContainers = keptBills
       .filter((bill) => !bill.id_xnk.startsWith(NEW_BILL_PREFIX))
@@ -3010,7 +3132,7 @@ export default function ShipmentDetailView({ shipment, onBack, onRefresh }: Ship
         // (song song) xong mới tạo B/L / container mới, để số mới không trùng với số cũ đang được đổi.
         (async () => {
           const renames = await Promise.allSettled([
-            ...billChanges.changedBills.map((bill) => step(t("saveStepBill", { code: bill.after }), () => updateDatabaseRow<XnkRecord>(databaseEndpoints.bills, bill.id, { ma_bl: bill.after }))),
+            ...billChanges.changedBills.map((bill) => step(t("saveStepBill", { code: bill.code }), () => updateDatabaseRow<XnkRecord>(databaseEndpoints.bills, bill.id, bill.patch))),
             ...billChanges.changedContainers.map((container) => step(t("saveStepContainer", { code: container.after }), () => updateDatabaseRow<ContainerRecord>(databaseEndpoints.containers, container.id, { ma_container: container.after }))),
           ]);
           const renameFailure = renames.find((result): result is PromiseRejectedResult => result.status === "rejected");
@@ -3026,6 +3148,7 @@ export default function ShipmentDetailView({ shipment, onBack, onRefresh }: Ship
               etd: toDateInputValue(formValue("ETD")) || null,
               eta: toDateInputValue(formValue("ETA")) || null,
               ata: toDateInputValue(formValue("ATA")) || null,
+              ...bill.numbers,
             }));
             if (!createdBill.id_xnk) throw new Error(`Backend không trả id_xnk cho B/L ${bill.code}`);
             for (const code of bill.containers) {
@@ -3075,9 +3198,9 @@ export default function ShipmentDetailView({ shipment, onBack, onRefresh }: Ship
             { item_code: "Mã" },
           ).concat(factoryChangedOf(item) ? [`Item Code ${original?.item_code || item.id_item_code} Nhà máy: ${factoryLogText(factoryChoiceFromItem(original))} → ${factoryLogText(choiceOf(item))}`] : []);
         }),
-        ...billChanges.changedBills.map((bill) => `Số B/L: ${bill.before || "(trống)"} → ${bill.after}`),
+        ...billChanges.changedBills.flatMap((bill) => bill.changes),
         ...billChanges.changedContainers.map((container) => `Số container: ${container.before || "(trống)"} → ${container.after}`),
-        ...billChanges.newBills.map((bill) => `thêm B/L ${bill.code}${bill.containers.length > 0 ? ` (container ${bill.containers.join(", ")})` : ""}`),
+        ...billChanges.newBills.map((bill) => `thêm B/L ${bill.code}${bill.containers.length > 0 ? ` (container ${bill.containers.join(", ")})` : ""}${BILL_NUMBER_FIELDS.filter(({ field }) => bill.numbers[field]).map(({ field, logLabel }) => `, ${logLabel} ${bill.numbers[field]}`).join("")}`),
         ...billChanges.newContainers.map((container) => `thêm container ${container.code} vào B/L ${container.billCode}`),
         ...newContainerDetails.map((detail) => `thêm chi tiết container ${containerName(detail.id_bl_container)}, Item Code ${itemCodeName(detail.id_item_code)}: ${containerDetailPackages.get(detail.id_chi_tiet_container) ?? detail.so_kien ?? 0} kiện`),
         ...changedContainerDetails.flatMap((detail) => {
@@ -4086,6 +4209,7 @@ export default function ShipmentDetailView({ shipment, onBack, onRefresh }: Ship
                   translate={t}
                   showAmounts={canViewPurchaseAmounts}
                   productCode={{ canEdit: canEditDetails, onSaved: () => onRefresh?.() }}
+                  orderCode={shipment.orderCode}
                   onChange={(id, field, value) => setPurchaseDetailForms((current) => current.map((detail) => (
                     detail.id_chi_tiet === id ? { ...detail, [field]: value } : detail
                   )))}
